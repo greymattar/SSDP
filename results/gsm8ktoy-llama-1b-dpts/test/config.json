@@ -1,0 +1,52 @@
+{
+    "config": {
+        "max_new_tokens": 2048,
+        "transformers_version": "4.44.2",
+        "tree_width": 4,
+        "tree_depth": 16,
+        "step_method": "none",
+        "cot_method": "dpts",
+        "voting_method": "all",
+        "max_rollout": 10,
+        "max_step_time": 60,
+        "lambda_es": 0.8,
+        "lambda_ds": 0.8,
+        "t_star": 5,
+        "mini_step": true,
+        "data": "gsm8ktoy",
+        "model": "llama-1b",
+        "model_path": "meta-llama/Llama-3.2-1B-Instruct",
+        "reward_model": "mistral_prm-7b",
+        "reward_model_path": "peiyi9979/math-shepherd-mistral-7b-prm",
+        "vllm": false,
+        "work_dir": "./results",
+        "exp_name": "test",
+        "debug": true,
+        "device": "cuda"
+    },
+    "llm_config": {
+        "max_new_tokens": 100,
+        "do_sample": true,
+        "num_beams": 4,
+        "temperature": 0.6,
+        "top_p": 0.9,
+        "pad_token_id": 0,
+        "bos_token_id": 128000,
+        "eos_token_id": [
+            128001,
+            128008,
+            128009
+        ],
+        "transformers_version": "4.44.2",
+        "dtype": "torch.bfloat16",
+        "flash_attn": false
+    },
+    "prm_config": {
+        "transformers_version": "4.44.2",
+        "good_token": "+",
+        "bad_token": "-",
+        "step_token": " ки",
+        "dtype": "torch.bfloat16",
+        "flash_attn": false
+    }
+}

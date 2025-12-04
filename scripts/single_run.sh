@@ -11,10 +11,10 @@ export CUDA_DEVICE_ORDER=PCI_BUS_ID
 work_dir=./results   
 exp_name=test
 
-mkdir -p ./results/gsm8k-qwen-1.5b/${exp_name}
+mkdir -p ./results/gsm8k-llama-1b/${exp_name}
 
-DATASET_NAME=gsm8k
-MODEL_NAME=qwen-1.5b
+DATASET_NAME=gsm8ktoy
+MODEL_NAME=llama-1b
 REWARD_MODEL=mistral_prm-7b
 
 # Run with safe optimizations (no threading, no tensor dimension changes)
@@ -26,6 +26,5 @@ python3 main.py \
     --model $MODEL_NAME \
     --reward_model $REWARD_MODEL \
     --dtype bfloat16 \
-    --flash-attn \
     --fast_mode \
     --debug

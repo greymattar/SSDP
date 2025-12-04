@@ -1,0 +1,67 @@
+{
+    "config": {
+        "max_new_tokens": 2048,
+        "transformers_version": "4.44.2",
+        "tree_width": 2,
+        "tree_depth": 4,
+        "step_method": "none",
+        "cot_method": "dpts",
+        "voting_method": "all",
+        "max_rollout": 6,
+        "max_step_time": 60,
+        "lambda_es": 0.8,
+        "lambda_ds": 0.8,
+        "t_star": 5,
+        "mini_step": true,
+        "enable_clustering": true,
+        "clustering_threshold": 0.75,
+        "clustering_method": "cosine_similarity",
+        "embedding_model": "sentence-transformers",
+        "enable_similarity_vote": false,
+        "similarity_vote_weight": 0.0,
+        "data": "gsm8ktoy",
+        "model": "qwen-1.5b",
+        "model_path": "Qwen/Qwen2.5-1.5B-Instruct",
+        "reward_model": "mistral_prm-7b",
+        "reward_model_path": "peiyi9979/math-shepherd-mistral-7b-prm",
+        "vllm": false,
+        "work_dir": "./results",
+        "exp_name": "test",
+        "debug": true,
+        "device": "cuda"
+    },
+    "llm_config": {
+        "max_new_tokens": 100,
+        "do_sample": true,
+        "num_beams": 4,
+        "temperature": 0.7,
+        "top_k": 20,
+        "top_p": 0.9,
+        "repetition_penalty": 1.1,
+        "pad_token_id": 151643,
+        "bos_token_id": 151643,
+        "eos_token_id": [
+            151645,
+            151643
+        ],
+        "transformers_version": "4.44.2",
+        "step_tokens": [
+            "]\n\n",
+            ".\n\n"
+        ],
+        "dtype": "torch.bfloat16",
+        "flash_attn": false,
+        "step_token_ids": [
+            2533,
+            382
+        ]
+    },
+    "prm_config": {
+        "transformers_version": "4.44.2",
+        "good_token": "+",
+        "bad_token": "-",
+        "step_token": " ки",
+        "dtype": "torch.bfloat16",
+        "flash_attn": false
+    }
+}

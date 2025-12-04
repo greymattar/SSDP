@@ -1,0 +1,13 @@
+{
+  "total_node_explorations": 438,
+  "total_nodes_pruned": 0,
+  "total_terminated_nodes": 195,
+  "total_all_nodes": 1772,
+  "clustering_applied_count": 0,
+  "total_samples": 20,
+  "avg_node_explorations_per_sample": 21.9,
+  "avg_nodes_pruned_per_sample": 0.0,
+  "avg_terminated_nodes_per_sample": 9.75,
+  "avg_all_nodes_per_sample": 88.6,
+  "avg_clustering_applied_per_sample": 0.0
+}
