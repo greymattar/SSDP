@@ -1,0 +1,49 @@
+/home/atkia/.conda/envs/ssdp-paper/lib/python3.10/site-packages/transformers/utils/hub.py:127: FutureWarning: Using `TRANSFORMERS_CACHE` is deprecated and will be removed in v5 of Transformers. Use `HF_HOME` instead.
+  warnings.warn(
+WARNING 12-06 02:01:54 ray_utils.py:35] Failed to import Ray with ModuleNotFoundError("No module named 'ray.air.util.torch_dist'"). For distributed inference, please install Ray with `pip install ray pandas pyarrow`.
+GenerationConfig {
+  "cot_method": "dpts",
+  "data": "mathtoy",
+  "debug": true,
+  "exp_name": "gpu_0_experiment",
+  "lambda_ds": 0.8,
+  "lambda_es": 0.8,
+  "max_new_tokens": 2048,
+  "max_rollout": 20,
+  "max_step_time": 120,
+  "mini_step": true,
+  "model": "qwen-1.5b",
+  "model_path": null,
+  "reward_model": "mistral_prm-7b",
+  "reward_model_path": null,
+  "step_method": "none",
+  "t_star": 5,
+  "tree_depth": 16,
+  "tree_width": 4,
+  "vllm": false,
+  "voting_method": "all",
+  "work_dir": "./outputs/gpu_0"
+}
+
+Traceback (most recent call last):
+  File "/lus/grand/projects/VeloC/atkia/ssdp/SSDP/temp_main_gpu_0.py", line 28, in <module>
+    main()
+  File "/lus/grand/projects/VeloC/atkia/ssdp/SSDP/./main.py", line 144, in main
+    reward_model = reward_model(model_path=args.reward_model_path, device=accelerator.device, device_map=device_map, dtype=dtype, flash_attn=flash_attn)
+  File "/lus/grand/projects/VeloC/atkia/ssdp/SSDP/./inferenceKit/models/prm/mistral.py", line 12, in __init__
+    super().__init__(model_path, **kwargs)
+  File "/lus/grand/projects/VeloC/atkia/ssdp/SSDP/./inferenceKit/models/prm/base.py", line 54, in __init__
+    super().__init__(model_path, **kwargs)
+  File "/lus/grand/projects/VeloC/atkia/ssdp/SSDP/./inferenceKit/models/prm/base.py", line 22, in __init__
+    self.model, self.tokenizer = self._load_model(model_path)
+  File "/lus/grand/projects/VeloC/atkia/ssdp/SSDP/./inferenceKit/models/prm/base.py", line 33, in _load_model
+    model = AutoModelForCausalLM.from_pretrained(
+  File "/home/atkia/.conda/envs/ssdp-paper/lib/python3.10/site-packages/transformers/models/auto/auto_factory.py", line 564, in from_pretrained
+    return model_class.from_pretrained(
+  File "/home/atkia/.conda/envs/ssdp-paper/lib/python3.10/site-packages/transformers/modeling_utils.py", line 3826, in from_pretrained
+    config = cls._autoset_attn_implementation(
+  File "/home/atkia/.conda/envs/ssdp-paper/lib/python3.10/site-packages/transformers/modeling_utils.py", line 1556, in _autoset_attn_implementation
+    cls._check_and_enable_flash_attn_2(
+  File "/home/atkia/.conda/envs/ssdp-paper/lib/python3.10/site-packages/transformers/modeling_utils.py", line 1658, in _check_and_enable_flash_attn_2
+    raise ImportError(f"{preface} the package flash_attn seems to be not installed. {install_message}")
+ImportError: FlashAttention2 has been toggled on, but it cannot be used due to the following error: the package flash_attn seems to be not installed. Please refer to the documentation of https://huggingface.co/docs/transformers/perf_infer_gpu_one#flashattention-2 to install Flash Attention 2.

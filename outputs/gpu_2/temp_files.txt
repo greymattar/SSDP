@@ -1,0 +1,4 @@
+temp_main_gpu_2.py
+./benchmark/mathtoy_gpu_2_dataset.json
+temp_main_gpu_2.py
+./benchmark/mathtoy_gpu_2_dataset.json

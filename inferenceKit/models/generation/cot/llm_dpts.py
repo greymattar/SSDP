@@ -4,7 +4,7 @@ import random
 from functools import partial
 from typing import List, Set
 from types import MethodType
-
+from ....utils.trace_logger import TraceLogger
 import torch
 
 from .base import Searcher, Node
@@ -139,6 +139,11 @@ class CoT_DPTS_Searcher(Searcher):
         self.max_parallel_num = inference_config.llm_config.num_beams
         self.init_memory_ratio = getMemoryUsage()
 
+        # Tracing fields (set from dpts_generate_cot)
+        self.trace_logger = None          # will be a TraceLogger instance
+        self.kv_bytes_per_token = 0       # rough KV bytes per token
+        self.trace_meta = {}              # optional metadata
+
     def process(self, inputs):
         cur_node = self._get_root_node(inputs)
         best_action = self._search(cur_node)
@@ -194,6 +199,7 @@ class CoT_DPTS_Searcher(Searcher):
         
         total_time = 0
         rollouts = 0
+        iter_idx = 0
         reward_list = []
         reward_for_all_explores = []
 
@@ -204,6 +210,45 @@ class CoT_DPTS_Searcher(Searcher):
             start_time = time.time()
 
             selected_paral_node = self._select(node, paral_num=self.cnt_paral_num(rollouts), selected_paral_node=selected_paral_node)
+
+
+            # --- TRACE: log which nodes are in the parallel queue this iteration ---
+            if getattr(self, "trace_logger", None) is not None and not isinstance(selected_paral_node, SeqNode):
+                nodes = list(selected_paral_node.keys())
+                kv_bpt = getattr(self, "kv_bytes_per_token", 0)
+
+                node_infos = []
+                total_tokens = 0
+                for n in nodes:
+                    L = _seq_len(n)
+                    total_tokens += L
+                    node_infos.append(
+                        {
+                            "node_id": _node_id(n),
+                            "parent_id": _parent_id(n),
+                            "depth": _depth(n),
+                            "seq_len": L,
+                            "kv_path_len": _kv_path_len(n),
+                            "status": selected_paral_node.get(n),  # EXPLOIT / EXPLORE
+                            "reward_score": getattr(n, "reward_score", None),
+                            "Q": getattr(n, "Q", None),
+                            "N": getattr(n, "N", None),
+                        }
+                    )
+
+                self.trace_logger.log(
+                    {
+                        "event": "batch_expand",
+                        "iter": iter_idx,
+                        "rollout_idx": rollouts,
+                        "num_nodes": len(nodes),
+                        "total_tokens": total_tokens,
+                        "kv_bytes_est": (total_tokens * kv_bpt if kv_bpt else None),
+                        "nodes": node_infos,
+                        "meta": getattr(self, "trace_meta", {}),
+                    }
+                )
+
 
             if (not isinstance(selected_paral_node, SeqNode)) and len(selected_paral_node) == 0: break
             if ((len(reward_list) >= self.t_star)) and max([x.reward_score for x in list(selected_paral_node)]) < max(reward_list): break
@@ -415,6 +460,78 @@ class CoT_DPTS_Searcher(Searcher):
         else:
             for t_node, child_node in children_nodes.items():
                 t_node.children = child_node
+        
+        
+        # --- TRACE: log children created by this expansion ---
+        if getattr(self, "trace_logger", None) is not None:
+            kv_bpt = getattr(self, "kv_bytes_per_token", 0)
+
+            if isinstance(node, SeqNode):
+                parent = node
+                parent_len = _seq_len(parent)
+                kids = list(children_nodes)
+                child_infos = []
+
+
+                for c in kids:
+                    L = _seq_len(c)
+                    child_infos.append(
+                        {
+                            "node_id": _node_id(c),
+                            "parent_id": _node_id(parent),
+                            "depth": _depth(c),
+                            "seq_len": L,
+                            "new_tokens": getattr(c, "len", None) or (L - parent_len),
+                            "shared_prefix_len_w_parent": _shared_prefix_len(parent, c),
+                            "kv_path_len": _kv_path_len(c),
+                            "kv_bytes_est": (L * kv_bpt if kv_bpt else None),
+                            "reward_score": getattr(c, "reward_score", None),
+                        }
+                    )
+
+                self.trace_logger.log(
+                    {
+                        "event": "children_generated",
+                        "parent_node_id": _node_id(parent),
+                        "num_children": len(kids),
+                        "children": child_infos,
+                        "meta": getattr(self, "trace_meta", {}),
+                    }
+                )
+            else:
+                # node is a set/list, children_nodes is {parent: set(children)}
+                for parent, child_set in children_nodes.items():
+                    parent_len = _seq_len(parent)
+                    kids = list(child_set)
+                    child_infos = []
+                    for c in kids:
+                        L = _seq_len(c)
+                        child_infos.append(
+                            {
+                                "node_id": _node_id(c),
+                                "parent_id": _node_id(parent),
+                                "depth": _depth(c),
+                                "seq_len": L,
+                                "new_tokens": getattr(c, "len", None) or (L - parent_len),
+                                "shared_prefix_len_w_parent": _shared_prefix_len(parent, c),
+                                "kv_path_len": _kv_path_len(c),
+                                "kv_bytes_est": (L * kv_bpt if kv_bpt else None),
+                                "reward_score": getattr(c, "reward_score", None),
+                            }
+                        )
+
+                    self.trace_logger.log(
+                        {
+                            "event": "children_generated",
+                            "parent_node_id": _node_id(parent),
+                            "num_children": len(kids),
+                            "children": child_infos,
+                            "meta": getattr(self, "trace_meta", {}),
+                        }
+                    )
+
+
+
 
         return children_nodes
 
@@ -564,6 +681,11 @@ def prepare_inputs_for_inference(node, tree_width, generation_config):
     return parallel_input, parallel_past_key_values, mask, input_len, max_input_len, kv_len, max_kv_len 
         
 def expand(node, generate_fn, reward_fn, inference_config, embedding_model=None, tokenizer=None, searcher=None) -> Set[SeqNode]:
+    if searcher is not None and tokenizer is not None and not hasattr(searcher, "tokenizer"):
+        searcher.tokenizer = tokenizer
+        print(f"-------------tokenizer set------------------")
+
+
 
     generation_config = inference_config.llm_config
     tree_width = inference_config.config.tree_width 
@@ -606,7 +728,44 @@ def expand(node, generate_fn, reward_fn, inference_config, embedding_model=None,
             reward_score = reward_fn(n)
             n.reward_score = reward_score[0][-1] if len(reward_score[0]) > 0 else 0.2
             print(f"[SCORING DEBUG] Node {n.id} scored: {n.reward_score:.4f}")
+
             new_nodes.add(n)
+
+            tok = tokenizer or getattr(searcher, "tokenizer", None)
+
+
+            if searcher is not None and getattr(searcher, "trace_logger", None) is not None and tok is not None:
+                try:
+                    print(f"----inside loop--------")
+                    full_ids = n.seq[0].tolist()
+                    new_ids = n.this_seq[0].tolist() if hasattr(n, "this_seq") else full_ids
+
+                    full_text = tokenizer.decode(full_ids, skip_special_tokens=True)
+                    new_text = tokenizer.decode(new_ids, skip_special_tokens=True)
+
+                    max_chars = 1300
+                    if len(full_text) > max_chars:
+                        full_text = full_text[:max_chars] + " ...[truncated]"
+                    if len(new_text) > max_chars:
+                        new_text = new_text[:max_chars] + " ...[truncated]"
+
+
+                    searcher.trace_logger.log(
+                        {   
+                            "event": "child_text",
+                            "node_id": n.id,
+                            "parent_id": node.id,
+                            "depth": getattr(n, "get_path_len", lambda: 1)() - 1 if hasattr(n, "get_path_len") else None,
+                            "reward_score": float(n.reward_score),
+                             "new_text": new_text,
+
+                         }
+                        )
+                except Exception as e:
+                    print(f"[TRACE WARN] failed to decode child text for node {n.id}: {e}")
+
+
+
 
         # Track clustering metrics if searcher is available
         nodes_before_clustering = len(new_nodes)
@@ -696,6 +855,18 @@ def expand(node, generate_fn, reward_fn, inference_config, embedding_model=None,
             # Create the sequence tensor properly
             seq_tensor = out.unsqueeze(0) if out.dim() == 1 else out
             n = SeqNode(seq=seq_tensor, len=out.shape[-1] - input_len[i//tree_width], parent=ordered_nodes[i//tree_width])
+            parent=ordered_nodes[i//tree_width]
+            if searcher is not None and getattr(searcher, "trace_logger", None) is not None and tokenizer is not None:
+                new_ids = n.this_seq[0].tolist()
+                new_text = tokenizer.decode(new_ids, skip_special_tokens=True)
+                searcher.trace_logger.log({
+                    "event": "child_text",
+                    "node_id": n.id,
+                    "parent_id": parent.id,
+                    "depth": n.get_path_len() - 1,
+                    "reward_score": float(n.reward_score),
+                    "new_text": new_text,
+                    })
 
             # Fix: Handle both tensor and scalar cases
             if hasattr(not_pad_token, 'sum'):
@@ -758,9 +929,151 @@ def terminated(node: SeqNode, inputs, inference_config) -> bool:
 
 global model
 
+
+
+def _node_id(node):
+    """
+    DPTS/SSDP nodes usually inherit an `id` from the base Node.
+    Fall back to Python's id() if it's missing.
+    """
+    return getattr(node, "id", id(node))
+
+
+def _parent_id(node):
+    p = getattr(node, "parent", None)
+    if p is None:
+        return None
+    return _node_id(p)
+
+
+def _seq_len(node) -> int:
+    """
+    Total token count along the path from root to this node.
+
+    For your SeqNode, you have:
+      - node.len       = tokens added at this node
+      - node.get_all_len() = sum of len along the path
+      - node.seq       = full sequence tensor [1, seq_len]
+
+    We'll prefer get_all_len(), then fall back to seq.shape[-1].
+    """
+    if hasattr(node, "get_all_len"):
+        try:
+            return int(node.get_all_len())
+        except Exception:
+            pass
+
+    if hasattr(node, "seq") and hasattr(node.seq, "shape"):
+        # seq is usually [batch=1, seq_len]
+        try:
+            return int(node.seq.shape[-1])
+        except Exception:
+            pass
+
+    # last-resort: just use the node's local len field
+    return int(getattr(node, "len", 0))
+
+
+def _depth(node) -> int:
+    """
+    Depth of node: root = 0, child = 1, etc.
+
+    SeqNode already has get_path_len(), which counts nodes along the path.
+    """
+    if hasattr(node, "get_path_len"):
+        try:
+            # get_path_len counts nodes; depth = count-1 if root is depth 0
+            return int(node.get_path_len()) - 1
+        except Exception:
+            pass
+
+    # Generic fallback if get_path_len isn't usable:
+    d = 0
+    cur = node
+    while cur is not None:
+        d += 1
+        cur = getattr(cur, "parent", None)
+    return d - 1
+
+
+def _shared_prefix_len(parent, child) -> int:
+    """
+    For a direct parent → child edge in your SeqNode tree:
+
+      - parent path length = parent.get_all_len()
+      - child path length  = parent.get_all_len() + child.len
+
+    So the shared prefix tokens = parent's total length.
+    """
+    if parent is None:
+        return 0
+    if hasattr(parent, "get_all_len"):
+        try:
+            return int(parent.get_all_len())
+        except Exception:
+            pass
+
+    # fallback: use our own seq_len helper
+    return _seq_len(parent)
+
+
+def _kv_path_len(node) -> int:
+    """
+    Rough KV length along the path.
+
+    Your SeqNode has get_all_kvlen(), which walks up the parents and sums
+    KV lengths. It might overcount from a strict "no double count" POV,
+    but for logging it's still a useful signal of 'how big this branch is'.
+    """
+    if hasattr(node, "get_all_kvlen"):
+        try:
+            return int(node.get_all_kvlen())
+        except Exception:
+            pass
+
+    # best-effort fallback: look at this node's own KV cache
+    if hasattr(node, "past_key_values") and getattr(node.past_key_values, "key_cache", None):
+        try:
+            # per-layer key_cache is usually a list; each tensor is
+            # [batch, num_heads, seq_len, head_dim]
+            return int(node.past_key_values.key_cache[0].shape[-2])
+        except Exception:
+            pass
+
+    return 0
+
 def dpts_generate_cot(self, inputs, inference_config, embedding_model=None):
     generation_config = inference_config.llm_config
     config = inference_config.config
+
+    # --- tracing setup: one logger per call ---
+
+    #   DPTS_TRACE_PATH, DPTS_TRACE_ENABLED
+    trace_logger = TraceLogger.from_env_or_default(
+        default_path="./trace_logs/dpts_trace_gsm8ktoy_sample1.jsonl"
+    )
+
+    # Rough KV bytes per token, computed in BaseLargeLanguageModel.__init__
+    #kv_bytes_per_token = getattr(self, "kv_bytes_per_token", 0)
+
+
+    kv_bytes_per_token = 0
+    try : 
+        base_model = getattr(self.generation_model, "model", self.generation_model)
+        cfg = base_model.config
+        hidden = getattr(cfg, "hidden_size", getattr(cfg, "n_embd", None))
+        n_layers = getattr(cfg, "num_hidden_layers", getattr(cfg, "n_layer", None))
+       
+        if hidden is not None and n_layers is not None:
+            some_param = next(base_model.parameters())
+            bits = torch.finfo(some_param.dtype).bits
+            bytes_per_elem = bits // 8
+            kv_bytes_per_token = int(2 * hidden * n_layers * bytes_per_elem)
+
+    except Exception as e:
+        print(f"[TRACE WARN] Could not estimate kv_bytes_per_token: {e}")
+
+
     global model
     model = self
   
@@ -786,6 +1099,18 @@ def dpts_generate_cot(self, inputs, inference_config, embedding_model=None):
     dpts_searcher = CoT_DPTS_Searcher(config.max_rollout, config.max_step_time, expand_with_searcher, reward_fn, terminated_fn, \
                                         importance_fn=importance_fn, inference_config=inference_config, generation_config=generation_config)
     
+
+    # --- connect logger + KV info to the searcher ---
+    dpts_searcher.tokenizer = tokenizer
+    dpts_searcher.trace_logger = trace_logger
+    dpts_searcher.kv_bytes_per_token = kv_bytes_per_token
+
+    # Optional: stash some meta (dataset, question id, etc.) if you want
+    dpts_searcher.trace_meta = {
+        "task": getattr(inference_config, "task_name", None),
+        # you can inject more later if you have per-sample ids
+    }
+
     # Set the searcher reference after creation
     expand_with_searcher.searcher = dpts_searcher
 

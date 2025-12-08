@@ -13,7 +13,7 @@ exp_name=test
 
 mkdir -p ./results/gsm8k-llama-1b/${exp_name}
 
-DATASET_NAME=gsm8ktoy
+DATASET_NAME=gsm8k
 MODEL_NAME=llama-1b
 REWARD_MODEL=mistral_prm-7b
 

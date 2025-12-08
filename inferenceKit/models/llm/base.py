@@ -30,6 +30,34 @@ class BaseLargeLanguageModel(nn.Module):
         
         self.model_path = model_path
         self.model, self.tokenizer = self._load_model(model_path)
+        self.kv_bytes_per_token = self._estimate_kv_bytes_per_token()
+
+
+    def _estimate_kv_bytes_per_token(self) -> int:
+        """
+        Very rough KV cache size per token:
+        2 (K+V) * hidden_size * num_layers * bytes_per_elem
+        """
+        m = getattr(self, "model", None)
+        if m is None or not hasattr(m, "config"):
+            return 0
+
+        cfg = m.config
+        hidden = getattr(cfg, "hidden_size", getattr(cfg, "n_embd", None))
+        n_layers = getattr(cfg, "num_hidden_layers", getattr(cfg, "n_layer", None))
+        if hidden is None or n_layers is None:
+            return 0
+
+        # dtype: use model.dtype if available, else fall back to float32
+        dtype = getattr(m, "dtype", torch.float32)
+        try:
+            bits = torch.finfo(dtype).bits
+        except TypeError:
+            # integer dtype or weird type – just assume 32 bits
+            bits = 32
+        bytes_per_elem = bits // 8
+
+        return int(2 * hidden * n_layers * bytes_per_elem)
     
     def _load_config(self, model_path):
         try:

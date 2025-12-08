@@ -7,6 +7,8 @@ class GSM8KDataset(BaseDataset):
         
         data_list = []
         for idx, data in enumerate(dataset):
+            if idx > 0 :
+                break
             if 'index' not in data:
                 raise ValueError(f"Not found index in dataset {dataset_path} !!!")
             

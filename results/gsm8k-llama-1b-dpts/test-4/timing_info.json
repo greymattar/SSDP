@@ -1,0 +1,11 @@
+{
+  "total_inference_time": 10.27939748764038,
+  "sample_times": [
+    {
+      "index": 1,
+      "time": 10.166837215423584,
+      "timestamp": 1765072740.206002
+    }
+  ],
+  "start_time": 1765072730.027438
+}

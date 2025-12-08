@@ -7,6 +7,9 @@ class MathDataset(BaseDataset):
         
         data_list = []
         for idx, data in enumerate(dataset):
+            # TEMP: only run one sample while debugging traces
+            if idx > 0:
+                break
             if 'index' not in data:
                 raise ValueError(f"Not found index in dataset {dataset_path} !!!")
             index = data['index']
