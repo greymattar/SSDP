@@ -1,0 +1,32 @@
+{
+    "min_max": {
+        "accuracy": 0.5714285714285714,
+        "total_samples": 7,
+        "correct_samples": 4,
+        "no_match_samples": 0
+    },
+    "last_max": {
+        "accuracy": 0.5714285714285714,
+        "total_samples": 7,
+        "correct_samples": 4,
+        "no_match_samples": 0
+    },
+    "majority_vote": {
+        "accuracy": 0.5714285714285714,
+        "total_samples": 7,
+        "correct_samples": 4,
+        "no_match_samples": 0
+    },
+    "min_vote": {
+        "accuracy": 0.5714285714285714,
+        "total_samples": 7,
+        "correct_samples": 4,
+        "no_match_samples": 0
+    },
+    "last_vote": {
+        "accuracy": 0.5714285714285714,
+        "total_samples": 7,
+        "correct_samples": 4,
+        "no_match_samples": 0
+    }
+}

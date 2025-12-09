@@ -60,7 +60,14 @@ class SeqNode(Node):
 
     def update_kv(self, past_key_values: DynamicCache, n_seq_len: int=0, subtree_idx: int=0, kv_len=None): 
 
+
+        # kv_len = total KV length seen by the model for this sequence
+        # n_seq_len = new tokens added at this node
+        
         self.cntprev_kv_len = kv_len
+        self.kv_total_len = kv_len
+        self.kv_local_len = n_seq_len
+        self.kv_prefix_len = kv_len - n_seq_len if kv_len is not None else None
         for layer_idx in range(len(past_key_values)):
             key, value = past_key_values[layer_idx]
             key = key[:, :, :kv_len, :]
@@ -71,6 +78,9 @@ class SeqNode(Node):
             
         if len(self.parent.past_key_values.key_cache) == 0: 
             self.parent.cntprev_kv_len = kv_len - n_seq_len
+            self.parent.kv_total_len = self.parent.cntprev_kv_len
+            self.parent.kv_local_len = getattr(self.parent, "len", 0)
+            self.parent.kv_prefix_len = self.parent.kv_total_len - self.parent.kv_local_len
 
             for layer_idx in range(len(past_key_values)):
                 key, value = past_key_values[layer_idx]
@@ -561,6 +571,13 @@ class CoT_DPTS_Searcher(Searcher):
 def _get_seq_length(self, layer_idx=0):
     return self.seen_seq_len
 
+def _kv_meta(node):
+    return {
+        "kv_total_len": getattr(node, "kv_total_len", None),
+        "kv_local_len": getattr(node, "kv_local_len", None),
+        "kv_prefix_len": getattr(node, "kv_prefix_len", None),
+    }
+
 def get_past_kv(node, beam_size) -> DynamicCache:
 
     key, value = None, None
@@ -683,7 +700,7 @@ def prepare_inputs_for_inference(node, tree_width, generation_config):
 def expand(node, generate_fn, reward_fn, inference_config, embedding_model=None, tokenizer=None, searcher=None) -> Set[SeqNode]:
     if searcher is not None and tokenizer is not None and not hasattr(searcher, "tokenizer"):
         searcher.tokenizer = tokenizer
-        print(f"-------------tokenizer set------------------")
+        #print(f"-------------tokenizer set------------------")
 
 
 
@@ -723,7 +740,39 @@ def expand(node, generate_fn, reward_fn, inference_config, embedding_model=None,
                 kv_len = not_pad_token.sum().item() - 1
             else:
                 kv_len = 1 if not_pad_token else 0
-            n.update_kv(past_key_values, n_seq_len=n.len, subtree_idx=i, kv_len=kv_len) 
+            n.update_kv(past_key_values, n_seq_len=n.len, subtree_idx=i, kv_len=kv_len)
+            if searcher is not None and getattr(searcher, "trace_logger", None) is not None:
+                try:
+                    layer_idx = 0  # just log layer 0 to keep noise manageable
+                    child_key = n.past_key_values.key_cache[layer_idx]
+                    child_val = n.past_key_values.value_cache[layer_idx]
+
+                    kv_info = _kv_meta(n)
+                    prefix_kv_info = _kv_meta(node)
+
+                    searcher.trace_logger.log(
+                            {
+                                "event": "kv_layout",
+                                "node_id": n.id,
+                                "parent_id": node.id,
+                                "depth": getattr(n, "get_path_len", lambda: 1)() - 1 if hasattr(n, "get_path_len") else None,
+                                "kv_total_len": kv_info["kv_total_len"],
+                                "kv_local_len": kv_info["kv_local_len"],
+                                "kv_prefix_len": kv_info["kv_prefix_len"],
+                                "parent_kv_total_len": prefix_kv_info["kv_total_len"],
+                                "parent_kv_prefix_len": prefix_kv_info["kv_prefix_len"],
+                                # Pointer-level info for one layer
+                                "layer_idx": layer_idx,
+                                "child_key_ptr": int(child_key.data_ptr()),
+                                "child_val_ptr": int(child_val.data_ptr()),
+                                "child_key_shape": list(child_key.shape),
+                                "child_val_shape": list(child_val.shape),
+                            }
+                        )
+
+                except Exception as e:
+                    print(f"[TRACE WARN] KV layout log failed for node {n.id}: {e}")
+
 
             reward_score = reward_fn(n)
             n.reward_score = reward_score[0][-1] if len(reward_score[0]) > 0 else 0.2
@@ -874,6 +923,35 @@ def expand(node, generate_fn, reward_fn, inference_config, embedding_model=None,
             else:
                 kv_len = 1 if not_pad_token else 0
             n.update_kv(past_key_values, n_seq_len=n.len, subtree_idx=i, kv_len=kv_len)
+
+            if searcher is not None and getattr(searcher, "trace_logger", None) is not None:
+                try:
+                    layer_idx = 0
+                    child_key = n.past_key_values.key_cache[layer_idx]
+                    child_val = n.past_key_values.value_cache[layer_idx]
+                    kv_info = _kv_meta(n)
+                    prefix_kv_info = _kv_meta(parent)
+                    searcher.trace_logger.log(
+                            {
+                                "event": "kv_layout",
+                                "node_id": n.id,
+                                "parent_id": parent.id,
+                                "depth": getattr(n, "get_path_len", lambda: 1)() - 1 if hasattr(n, "get_path_len") else None,
+                                "kv_total_len": kv_info["kv_total_len"],
+                                "kv_local_len": kv_info["kv_local_len"],
+                                "kv_prefix_len": kv_info["kv_prefix_len"],
+                                "parent_kv_total_len": prefix_kv_info["kv_total_len"],
+                                "parent_kv_prefix_len": prefix_kv_info["kv_prefix_len"],
+                                "layer_idx": layer_idx,
+                                "child_key_ptr": int(child_key.data_ptr()),
+                                "child_val_ptr": int(child_val.data_ptr()),
+                                "child_key_shape": list(child_key.shape),
+                                "child_val_shape": list(child_val.shape),
+                            }
+                        )
+                except Exception as e:
+                    print(f"[TRACE WARN] KV layout log failed for node {n.id}: {e}")
+
 
             reward_score = reward_fn(n)
             n.reward_score = reward_score[0][-1] if len(reward_score[0]) > 0 else 0.2
