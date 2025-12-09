@@ -218,6 +218,7 @@ class CoT_DPTS_Searcher(Searcher):
 
         while total_time <= self.max_step_time: 
             start_time = time.time()
+            self.current_rollout_idx = rollouts
 
             selected_paral_node = self._select(node, paral_num=self.cnt_paral_num(rollouts), selected_paral_node=selected_paral_node)
 
@@ -293,6 +294,8 @@ class CoT_DPTS_Searcher(Searcher):
                     reward = self._reward(path[t_end_node], t_end_node)
                     reward_list.append(reward)
                     self._backpropagate(t_end_node, reward)
+
+            self.current_rollout_idx = rollouts
 
             end_time = time.time()
             total_time += end_time - start_time
@@ -578,7 +581,8 @@ def _kv_meta(node):
         "kv_prefix_len": getattr(node, "kv_prefix_len", None),
     }
 
-def get_past_kv(node, beam_size) -> DynamicCache:
+def get_past_kv(node, beam_size, trace_logger=None, rollout_idx=None) -> DynamicCache:
+
 
     key, value = None, None
 
@@ -599,6 +603,30 @@ def get_past_kv(node, beam_size) -> DynamicCache:
     key = [torch.cat(k[::-1] , dim=-2).repeat(beam_size, 1, 1, 1) for k in key]
     value = [torch.cat(v[::-1] , dim=-2).repeat(beam_size, 1, 1, 1) for v in value]
 
+    if trace_logger is not None:
+        try:
+            layer_idx = 0
+            full_key = key[layer_idx]
+            ptr = int(full_key.data_ptr())
+            shape = list(full_key.shape)
+            seq_len = node.seq.shape[-1] if hasattr(node, "seq") else None
+            trace_logger.log(
+                    {
+                        "event": "full_kv_layout",
+                        "node_id": getattr(node, "id", None),
+                        "depth": node.get_path_len() - 1 if hasattr(node, "get_path_len") else None,
+                        "rollout_idx": rollout_idx,
+                        "layer_idx": layer_idx,
+                        "full_kv_ptr": ptr,
+                        "full_kv_shape": shape,
+                        "seq_len": seq_len,
+
+                    }
+                )
+        except Exception as e:
+            print(f"[TRACE WARN] full KV logging failed: {e}")
+
+
     new_past = DynamicCache()
     new_past.key_cache = key; new_past.value_cache = value
     
@@ -617,14 +645,14 @@ def find_shared_prefix_len(nodes):
     kv_len = [node.get_all_kvlen() for node in intersection]
     return intersection, max(kv_len) 
 
-def prepare_inputs_for_inference(node, tree_width, generation_config):
+def prepare_inputs_for_inference(node, tree_width, generation_config,trace_logger=None, rollout_idx=None):
     past_key_values = DynamicCache()
     inputs = []
     kv_len = []
 
     for t_node in node:
         inputs.append(t_node.seq)
-        t_past = get_past_kv(t_node, tree_width)
+        t_past = get_past_kv(t_node, tree_width,trace_logger=trace_logger,rollout_idx=rollout_idx,)
         
         if t_past is not None:
             past_key_values.key_cache.append(t_past.key_cache)
@@ -710,7 +738,9 @@ def expand(node, generate_fn, reward_fn, inference_config, embedding_model=None,
     if isinstance(node, SeqNode):
         node_seq = node.seq
         input_len = node_seq.shape[-1]
-        past_key_values = get_past_kv(node, tree_width)
+        past_key_values = get_past_kv(node, tree_width,
+                                      trace_logger=getattr(searcher, "trace_logger", None),
+                                      rollout_idx=getattr(searcher, "current_rollout_idx", None),)
 
         output_dict = generate_fn(node_seq, past_key_values=past_key_values, cache_position=torch.tensor([input_len-1], \
                                                                              dtype=torch.int64, device=node.seq.device))
@@ -874,7 +904,7 @@ def expand(node, generate_fn, reward_fn, inference_config, embedding_model=None,
         
         ordered_nodes = list(node)
         parallel_input, parallel_past_key_values, mask, input_len, max_input_len, kv_len, max_kv_len = \
-            prepare_inputs_for_inference(ordered_nodes, tree_width, generation_config)
+            prepare_inputs_for_inference(ordered_nodes, tree_width, generation_config,trace_logger=getattr(searcher, "trace_logger", None),rollout_idx=getattr(searcher, "current_rollout_idx", None),)
 
         if hasattr(parallel_past_key_values, "get_seq_length") and parallel_past_key_values.get_seq_length() is not None:
             parallel_past_key_values.seen_seq_len = max_input_len - 1
